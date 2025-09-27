@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My Combined Expense Tracker</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
+<!-- SheetJS for Excel export -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+body { background: #f5f7fa; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+.card { border-radius: 15px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); margin-bottom: 1rem; }
+.card h4 { font-size: 1.2rem; font-weight: 600; }
+.table td, .table th { font-size: 0.9rem; padding: 0.4rem; }
+.progress { height: 18px; margin-bottom: 0.5rem; }
+.list-group-item { font-size: 0.9rem; }
+canvas { max-height: 280px; }
+/* Dark mode */
+body.dark { background: #121212; color: #e4e4e4; }
+body.dark .card { background: #1e1e1e; color: #e4e4e4; }
+body.dark .table { color: #e4e4e4; }
+body.dark .list-group-item { background: #2a2a2a; color: #e4e4e4; }
+body.dark .btn { border: none; }
+body.dark .btn-success { background: #3cb371; }
+body.dark .btn-danger { background: #e74c3c; }
+body.dark .btn-dark { background: #444; }
+</style>
+</head>
+<body>
+<div class="container py-3">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2>💰 Combined Expense Tracker</h2>
+    <button id="toggleDark" class="btn btn-dark">🌙 Dark</button>
+  </div>
+
+  <!-- Input Form -->
+  <div class="card p-3">
+    <h4>📝 Add Expense</h4>
+    <form id="expenseForm" class="row g-2">
+      <div class="col-4"><input type="date" class="form-control" id="expenseDate" required></div>
+      <div class="col-4">
+        <select id="expenseCategory" class="form-control">
+          <option value="Family">Family</option>
+          <option value="Saving">Saving</option>
+          <option value="Food">Food</option>
+          <option value="Vehicle">Vehicle</option>
+          <option value="Phone">Phone</option>
+          <option value="Loan">Loan</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
+      <div class="col-2"><input type="number" class="form-control" id="expenseAmount" placeholder="$" required></div>
+      <div class="col-2"><button type="submit" class="btn btn-success w-100">+</button></div>
+    </form>
+  </div>
+
+  <!-- Category Summary -->
+  <div class="card p-3">
+    <h4>📊 Category Summary</h4>
+    <div id="categorySummary"></div>
+  </div>
+
+  <!-- Combined Chart -->
+  <div class="card p-3">
+    <h4>📈 Daily & Cumulative Expenses</h4>
+    <canvas id="combinedChart"></canvas>
+  </div>
+
+  <!-- Monthly Summary & Export -->
+  <div class="card p-3">
+    <h4>📄 Monthly Summary</h4>
+    <div id="monthlySummary"></div>
+    <div class="d-flex gap-2 mt-2">
+      <button id="exportExcel" class="btn btn-success">📥 Export (Excel)</button>
+      <button id="clearData" class="btn btn-danger">🗑 Clear Data</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const salary = 440;
+const budget = { Family:150, Saving:100, Food:60, Vehicle:15, Phone:7, Loan:50, Other:30 };
+let records = JSON.parse(localStorage.getItem("expenseRecords")) || [];
+
+// Add record
+document.getElementById("expenseForm").addEventListener("submit", e=>{
+  e.preventDefault();
+  const date=document.getElementById("expenseDate").value;
+  const category=document.getElementById("expenseCategory").value;
+  const amount=parseFloat(document.getElementById("expenseAmount").value);
+  if(!date||amount<=0) return;
+  records.push({date,category,amount});
+  localStorage.setItem("expenseRecords",JSON.stringify(records));
+  updateUI();
+  document.getElementById("expenseForm").reset();
+});
+
+// Delete record
+function deleteRecord(index){ 
+  records.splice(index,1); 
+  localStorage.setItem("expenseRecords",JSON.stringify(records)); 
+  updateUI(); 
+}
+
+// Category Summary
+function updateCategorySummary(){
+  const summaryDiv=document.getElementById("categorySummary");
+  summaryDiv.innerHTML="";
+  let totals={};
+  Object.keys(budget).forEach(cat=>{
+    totals[cat]=records.filter(r=>r.category===cat).reduce((a,b)=>a+b.amount,0);
+    let left = budget[cat]-totals[cat];
+    let color = totals[cat]<=budget[cat]?"green":"red";
+    summaryDiv.innerHTML+=`<p>${cat}: $${totals[cat]} / $${budget[cat]} remaining: <span style="color:${color}">${left}</span></p>`;
+    summaryDiv.innerHTML+=`<div class="progress"><div class="progress-bar" style="width:${Math.min((totals[cat]/budget[cat])*100,100)}%; background-color:${totals[cat]<=budget[cat]?"green":"red"}"></div></div>`;
+  });
+}
+
+// Combined Chart
+const ctx=document.getElementById("combinedChart").getContext("2d");
+const combinedChart=new Chart(ctx,{type:'bar',data:{labels:[],datasets:[]},options:{responsive:true,plugins:{legend:{position:'bottom'},zoom:{pan:{enabled:true,mode:'x'},zoom:{wheel:{enabled:true},pinch:{enabled:true},mode:'x'}}},scales:{x:{ticks:{color:'#333'},grid:{color:'#ddd'}},y:{ticks:{color:'#333'},grid:{color:'#ddd'},beginAtZero:true}}}});
+
+function updateCombinedChart(){
+  let dates=[...new Set(records.map(r=>r.date))].sort();
+  combinedChart.data.labels=dates;
+  combinedChart.data.datasets=[];
+  Object.keys(budget).forEach(cat=>{
+    let dataBar=dates.map(d=>{let r=records.filter(x=>x.date===d&&x.category===cat); return r.reduce((a,b)=>a+b.amount,0);});
+    let dataCum=[]; let sum=0; dataBar.forEach(v=>{sum+=v; dataCum.push(sum);});
+    combinedChart.data.datasets.push({type:'bar',label:cat+' (daily)',data:dataBar,backgroundColor:'#'+Math.floor(Math.random()*16777215).toString(16)});
+    combinedChart.data.datasets.push({type:'line',label:cat+' (cum)',data:dataCum,borderColor:'#'+Math.floor(Math.random()*16777215).toString(16),fill:false,tension:0.3});
+  });
+  combinedChart.update();
+}
+
+// Monthly Summary
+function updateMonthlySummary(){
+  const div=document.getElementById("monthlySummary");
+  div.innerHTML="";
+  let totals={}; Object.keys(budget).forEach(c=>totals[c]=records.filter(r=>r.category===c).reduce((a,b)=>a+b.amount,0));
+  let totalSpent=Object.values(totals).reduce((a,b)=>a+b,0);
+  div.innerHTML+=`<p>Total Spent: <span style="color:${totalSpent<=salary?"green":"red"}">$${totalSpent}</span> / Salary $${salary}</p>`;
+  Object.keys(totals).forEach(c=>{ let left=budget[c]-totals[c]; div.innerHTML+=`<p>${c} remaining: <span style="color:${totals[c]<=budget[c]?"green":"red"}">${left}</span></p>`; });
+}
+
+// Excel Export
+document.getElementById("exportExcel").addEventListener("click",()=>{
+  if(records.length===0){ alert("No records to export."); return; }
+
+  let ws_data=[["Date","Category","Amount"]];
+  records.forEach(r=>{ ws_data.push([r.date, r.category, r.amount]); });
+
+  let ws=XLSX.utils.aoa_to_sheet(ws_data);
+  let wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Expenses");
+
+  XLSX.writeFile(wb, "all_expenses.xlsx");
+});
+
+// Clear Data
+document.getElementById("clearData").addEventListener("click",()=>{
+  if(confirm("⚠️ Are you sure you want to clear all expense data?")){
+    records=[];
+    localStorage.removeItem("expenseRecords");
+    updateUI();
+    alert("All data cleared!");
+  }
+});
+
+// Dark mode toggle
+const toggleBtn=document.getElementById("toggleDark");
+toggleBtn.addEventListener("click",()=>{ applyDarkMode(!document.body.classList.contains("dark")); });
+function applyDarkMode(isDark){ document.body.classList.toggle("dark",isDark); localStorage.setItem("darkMode",isDark?"true":"false"); }
+if(localStorage.getItem("darkMode")==="true") applyDarkMode(true);
+
+// Update all
+function updateUI(){ updateCategorySummary(); updateCombinedChart(); updateMonthlySummary(); }
+updateUI();
+</script>
+</body>
+</html>
